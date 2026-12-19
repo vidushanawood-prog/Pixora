@@ -1,0 +1,6 @@
+{
+  "name": "PIXORA",
+  "description": "Discover Your Next Wallpaper. A premium Pinterest-style wallpaper discovery, curation, and sharing platform for Web and Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

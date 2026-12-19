@@ -1,0 +1,422 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ── Global Safety Net (Default Deny) ─────────────────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Reusable Hardened Primitives ─────────────────────────────────────────
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'vidushanawood@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ── Validation Blueprints (Anti-Update-Gap) ──────────────────────────────
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 40
+        && data.username.matches('^[a-zA-Z0-9_\\.\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 280))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && data.followersCount is int && data.followersCount >= 0
+        && data.followingCount is int && data.followingCount >= 0
+        && data.uploadsCount is int && data.uploadsCount >= 0
+        && data.verified is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWallpaper(data) {
+      return data.id is string && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && (!('description' in data) || (data.description is string && data.description.size() <= 600))
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 40
+        && data.tags is list && data.tags.size() <= 10
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 24))
+        && data.creatorId is string && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 60
+        && (!('creatorHandle' in data) || (data.creatorHandle is string && data.creatorHandle.size() <= 40))
+        && data.thumbnailUrl is string && data.thumbnailUrl.size() >= 1 && data.thumbnailUrl.size() <= 1000
+        && data.originalUrl is string && data.originalUrl.size() >= 1 && data.originalUrl.size() <= 1000
+        && data.width is number && data.width >= 200 && data.width <= 12000
+        && data.height is number && data.height >= 200 && data.height <= 12000
+        && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 20000000))
+        && (!('resolutionLabel' in data) || (data.resolutionLabel is string && data.resolutionLabel.size() <= 20))
+        && (!('contentHash' in data) || (data.contentHash is string && data.contentHash.size() <= 128))
+        && data.ownershipConfirmed == true
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.likesCount is int && data.likesCount >= 0
+        && data.savesCount is int && data.savesCount >= 0
+        && data.downloadsCount is int && data.downloadsCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.id is string && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 40
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 40
+        && (!('description' in data) || (data.description is string && data.description.size() <= 200))
+        && data.enabled is bool
+        && data.order is int && data.order >= 0 && data.order <= 500;
+    }
+
+    function isValidCollection(data) {
+      return data.id is string && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 280))
+        && data.isPublic is bool
+        && data.wallpaperIds is list && data.wallpaperIds.size() <= 100
+        && (data.wallpaperIds.size() == 0 || (data.wallpaperIds[0] is string && isValidId(data.wallpaperIds[0])))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLike(data) {
+      return data.wallpaperId is string && isValidId(data.wallpaperId)
+        && data.userId is string && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.id is string && isValidId(data.id)
+        && data.wallpaperId is string && isValidId(data.wallpaperId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFollow(data) {
+      return data.followerId is string && isValidId(data.followerId)
+        && data.creatorId is string && isValidId(data.creatorId)
+        && data.followerId != data.creatorId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.id is string && isValidId(data.id)
+        && data.reporterId is string && isValidId(data.reporterId)
+        && data.targetType in ['wallpaper', 'user']
+        && data.targetId is string && isValidId(data.targetId)
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 120
+        && (!('details' in data) || (data.details is string && data.details.size() <= 500))
+        && data.status in ['open', 'resolved', 'dismissed']
+        && data.createdAt is timestamp;
+    }
+
+    // ── Admins Collection (Server/Console Managed Only) ──────────────────────
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // ── Public User Profiles (No PII) ────────────────────────────────────────
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().keys().hasAll(['uid', 'username', 'displayName', 'followersCount', 'followingCount', 'uploadsCount', 'verified', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'username', 'displayName', 'bio', 'avatarUrl', 'followersCount', 'followingCount', 'uploadsCount', 'verified', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming())
+        && incoming().verified == false
+        && incoming().followersCount == 0
+        && incoming().followingCount == 0
+        && incoming().uploadsCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'bio', 'avatarUrl', 'verified', 'followersCount', 'followingCount', 'uploadsCount', 'updatedAt'])) ||
+          (isOwner(userId)
+            && incoming().verified == existing().verified
+            && incoming().followersCount == existing().followersCount
+            && incoming().followingCount == existing().followingCount
+            && incoming().uploadsCount == existing().uploadsCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'bio', 'avatarUrl', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin();
+
+      // Split Private PII Subcollection (Owner or Admin Only)
+      match /private/{docId} {
+        allow get: if isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && docId == 'info'
+          && incoming().uid == request.auth.uid
+          && incoming().keys().hasAll(['uid', 'email', 'updatedAt'])
+          && incoming().keys().hasOnly(['uid', 'email', 'updatedAt'])
+          && isValidUserPrivate(incoming())
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && docId == 'info'
+          && incoming().uid == existing().uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+          && isValidUserPrivate(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isAdmin();
+      }
+    }
+
+    // ── Wallpapers ───────────────────────────────────────────────────────────
+    match /wallpapers/{wallpaperId} {
+      allow get: if isValidId(wallpaperId) && (
+        existing().status == 'approved' ||
+        (isVerifiedUser() && existing().creatorId == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow list: if existing().status == 'approved'
+        || (isVerifiedUser() && existing().creatorId == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(wallpaperId)
+        && incoming().id == wallpaperId
+        && incoming().creatorId == request.auth.uid
+        && incoming().keys().hasAll(['id', 'title', 'category', 'tags', 'creatorId', 'creatorName', 'thumbnailUrl', 'originalUrl', 'width', 'height', 'ownershipConfirmed', 'status', 'likesCount', 'savesCount', 'downloadsCount', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'title', 'description', 'category', 'tags', 'creatorId', 'creatorName', 'creatorHandle', 'thumbnailUrl', 'originalUrl', 'width', 'height', 'fileSizeBytes', 'resolutionLabel', 'contentHash', 'ownershipConfirmed', 'status', 'likesCount', 'savesCount', 'downloadsCount', 'createdAt', 'updatedAt'])
+        && isValidWallpaper(incoming())
+        && (incoming().status == 'pending' || isAdmin())
+        && incoming().likesCount == 0
+        && incoming().savesCount == 0
+        && incoming().downloadsCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(wallpaperId)
+        && isValidWallpaper(incoming())
+        && incoming().id == existing().id
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Admin moderation & updates
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'tags', 'status', 'likesCount', 'savesCount', 'downloadsCount', 'updatedAt'])) ||
+          // Creator editing metadata on own wallpaper (cannot self-approve)
+          (existing().creatorId == request.auth.uid
+            && incoming().status == existing().status
+            && incoming().likesCount == existing().likesCount
+            && incoming().savesCount == existing().savesCount
+            && incoming().downloadsCount == existing().downloadsCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'tags', 'updatedAt'])) ||
+          // Atomic counter delta +/-1 for verified engagement
+          (existing().status == 'approved'
+            && incoming().status == existing().status
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+                && (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)) ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['savesCount', 'updatedAt'])
+                && (incoming().savesCount == existing().savesCount + 1 || incoming().savesCount == existing().savesCount - 1)) ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['downloadsCount', 'updatedAt'])
+                && incoming().downloadsCount == existing().downloadsCount + 1)
+            ))
+        );
+
+      allow delete: if isValidId(wallpaperId) && (
+        (isVerifiedUser() && existing().creatorId == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+
+    // ── Categories ───────────────────────────────────────────────────────────
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && incoming().id == categoryId
+        && incoming().keys().hasAll(['id', 'name', 'slug', 'enabled', 'order'])
+        && incoming().keys().hasOnly(['id', 'name', 'slug', 'description', 'enabled', 'order'])
+        && isValidCategory(incoming());
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'enabled', 'order'])
+        && isValidCategory(incoming());
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // ── Collections (Public & Private) ───────────────────────────────────────
+    match /collections/{collectionId} {
+      allow get: if isValidId(collectionId) && (
+        existing().isPublic == true ||
+        (isVerifiedUser() && existing().ownerId == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow list: if existing().isPublic == true
+        || (isVerifiedUser() && existing().ownerId == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(collectionId)
+        && incoming().id == collectionId
+        && incoming().ownerId == request.auth.uid
+        && incoming().keys().hasAll(['id', 'ownerId', 'name', 'isPublic', 'wallpaperIds', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'name', 'description', 'isPublic', 'wallpaperIds', 'createdAt', 'updatedAt'])
+        && isValidCollection(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(collectionId)
+        && isValidCollection(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().ownerId == request.auth.uid || isAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'isPublic', 'wallpaperIds', 'updatedAt'])
+        );
+
+      allow delete: if isValidId(collectionId) && (
+        (isVerifiedUser() && existing().ownerId == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+
+    // ── Likes (Idempotent Composite ID: {wallpaperId}_{userId}) ──────────────
+    match /likes/{likeId} {
+      allow get: if isValidId(likeId) && isVerifiedUser() && existing().userId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().userId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(likeId)
+        && incoming().userId == request.auth.uid
+        && likeId == incoming().wallpaperId + '_' + request.auth.uid
+        && incoming().keys().hasAll(['wallpaperId', 'userId', 'createdAt'])
+        && incoming().keys().hasOnly(['wallpaperId', 'userId', 'createdAt'])
+        && isValidLike(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/wallpapers/$(incoming().wallpaperId));
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() && isValidId(likeId) && existing().userId == request.auth.uid;
+    }
+
+    // ── Comments ─────────────────────────────────────────────────────────────
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(commentId)
+        && incoming().id == commentId
+        && incoming().authorId == request.auth.uid
+        && incoming().keys().hasAll(['id', 'wallpaperId', 'authorId', 'authorName', 'body', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'wallpaperId', 'authorId', 'authorName', 'body', 'createdAt'])
+        && isValidComment(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/wallpapers/$(incoming().wallpaperId));
+
+      allow update: if false;
+
+      allow delete: if isValidId(commentId) && (
+        (isVerifiedUser() && existing().authorId == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+
+    // ── Follows (Composite ID: {followerId}_{creatorId}) ─────────────────────
+    match /follows/{followId} {
+      allow get: if isValidId(followId) && isVerifiedUser() && existing().followerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().followerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(followId)
+        && incoming().followerId == request.auth.uid
+        && followId == request.auth.uid + '_' + incoming().creatorId
+        && incoming().keys().hasAll(['followerId', 'creatorId', 'createdAt'])
+        && incoming().keys().hasOnly(['followerId', 'creatorId', 'createdAt'])
+        && isValidFollow(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() && isValidId(followId) && existing().followerId == request.auth.uid;
+    }
+
+    // ── Reports (Admin & Reporter Only) ──────────────────────────────────────
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().reporterId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().reporterId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && incoming().id == reportId
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().keys().hasAll(['id', 'reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'reporterId', 'targetType', 'targetId', 'reason', 'details', 'status', 'createdAt'])
+        && isValidReport(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().id == existing().id
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'open'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+  }
+}

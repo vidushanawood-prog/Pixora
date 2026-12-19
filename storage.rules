@@ -1,0 +1,46 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'vidushanawood@gmail.com';
+    }
+
+    function isValidImageUpload(maxSizeMb) {
+      return request.resource.size > 0
+        && request.resource.size <= maxSizeMb * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp|avif)');
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Wallpaper originals and thumbnails
+    match /wallpapers/{userId}/{wallpaperId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isOwner(userId)
+        && fileName.size() <= 120
+        && isValidImageUpload(15);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // User profile avatars
+    match /avatars/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isOwner(userId)
+        && fileName.size() <= 120
+        && isValidImageUpload(5);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+  }
+}

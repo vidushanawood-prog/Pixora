@@ -418,5 +418,70 @@ service cloud.firestore {
 
       allow delete: if isAdmin() && isValidId(reportId);
     }
+
+    // ── Global Wallpaper Discovery Engine Metadata ───────────────────────────
+    function isValidDiscoveredImage(data) {
+      return data.id is string && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.creator is string && data.creator.size() >= 1 && data.creator.size() <= 100
+        && data.sourceProvider in ['wikimedia', 'openverse', 'unsplash', 'pexels', 'nasa', 'internet-archive']
+        && data.sourceExternalId is string && data.sourceExternalId.size() >= 1 && data.sourceExternalId.size() <= 160
+        && data.sourceUrl is string && data.sourceUrl.size() >= 8 && data.sourceUrl.size() <= 1000
+        && data.previewUrl is string && data.previewUrl.size() >= 8 && data.previewUrl.size() <= 1000
+        && (!('downloadUrl' in data) || data.downloadUrl == null || (data.downloadUrl is string && data.downloadUrl.size() <= 1000))
+        && data.licenseName is string && data.licenseName.size() >= 1 && data.licenseName.size() <= 100
+        && (!('licenseUrl' in data) || (data.licenseUrl is string && data.licenseUrl.size() <= 1000))
+        && (!('attributionText' in data) || (data.attributionText is string && data.attributionText.size() <= 400))
+        && data.attributionRequired is bool
+        && data.allowsRedistribution is bool
+        && data.allowsCommercialUse is bool
+        && data.shareAlike is bool
+        && data.storeInFirebaseStorage is bool
+        && data.width is number && data.width >= 200 && data.width <= 30000
+        && data.height is number && data.height >= 200 && data.height <= 30000
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 12))
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 40
+        && data.contentHash is string && data.contentHash.size() >= 8 && data.contentHash.size() <= 128
+        && data.verificationStatus in ['approved', 'pending_verification', 'excluded']
+        && data.importedAt is timestamp;
+    }
+
+    match /discovered_images/{imageId} {
+      allow get: if isValidId(imageId) && (
+        existing().verificationStatus == 'approved' ||
+        isAdmin()
+      );
+      allow list: if existing().verificationStatus == 'approved' || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(imageId)
+        && incoming().id == imageId
+        && isValidDiscoveredImage(incoming())
+        && incoming().importedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(imageId)
+        && isValidDiscoveredImage(incoming())
+        && incoming().id == existing().id
+        && incoming().sourceProvider == existing().sourceProvider
+        && incoming().sourceExternalId == existing().sourceExternalId
+        && incoming().importedAt == existing().importedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'category', 'tags', 'licenseName', 'attributionText']);
+
+      allow delete: if isAdmin() && isValidId(imageId);
+    }
+
+    match /discovery_providers/{providerId} {
+      allow get: if isAdmin() && isValidId(providerId);
+      allow list: if isAdmin();
+      allow write: if isAdmin() && isValidId(providerId);
+    }
+
+    match /discovery_jobs/{jobId} {
+      allow get: if isAdmin() && isValidId(jobId);
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin() && isValidId(jobId);
+      allow update: if false;
+    }
   }
 }

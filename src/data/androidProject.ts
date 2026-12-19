@@ -336,23 +336,69 @@ fun DiscoverScreen(
     }
 }`,
   },
+  {
+    path: 'app/src/main/java/app/pixora/android/data/GlobalDiscoveryRepository.kt',
+    language: 'kotlin',
+    description: 'Reads legally verified external wallpaper metadata from the shared Firestore /discovered_images collection.',
+    code: `package app.pixora.android.data
+
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import kotlinx.coroutines.tasks.await
+
+data class DiscoveredImage(
+    val id: String = "",
+    val title: String = "",
+    val creator: String = "",
+    val sourceProvider: String = "",
+    val sourceUrl: String = "",
+    val previewUrl: String = "",
+    val downloadUrl: String? = null,
+    val licenseName: String = "",
+    val licenseUrl: String = "",
+    val attributionText: String = "",
+    val allowsRedistribution: Boolean = false,
+    val width: Int = 1080,
+    val height: Int = 1920,
+    val category: String = "Nature",
+    val verificationStatus: String = "approved"
+)
+
+class GlobalDiscoveryRepository(
+    private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
+) {
+    suspend fun fetchApproved(category: String? = null, limitCount: Long = 40): List<DiscoveredImage> {
+        var q: Query = db.collection("discovered_images")
+            .whereEqualTo("verificationStatus", "approved")
+        if (!category.isNullOrBlank() && category != "All") {
+            q = q.whereEqualTo("category", category)
+        }
+        return q.limit(limitCount).get().await().toObjects(DiscoveredImage::class.java)
+    }
+}`,
+  },
 ];
 
 export const DEPLOYMENT_DOCS = {
   envVars: [
     {name: 'GEMINI_API_KEY', scope: 'Server only', desc: 'Optional server-side API key used exclusively by /api/studio/generate when Pixora Studio AI generation is activated.'},
+    {name: 'UNSPLASH_ACCESS_KEY', scope: 'Server only', desc: 'Optional official Unsplash API access key enabling live Unsplash search (remote CDN links only, never bulk re-hosted).'},
+    {name: 'PEXELS_API_KEY', scope: 'Server only', desc: 'Optional official Pexels API key enabling live Pexels photography search (remote CDN links only).'},
+    {name: 'OPENVERSE_CLIENT_ID / OPENVERSE_CLIENT_SECRET', scope: 'Server only', desc: 'Optional Openverse OAuth credentials for higher API rate limits.'},
+    {name: 'NASA_API_KEY', scope: 'Server only', desc: 'Optional NASA API key (NASA Image & Video Library works without a key by default).'},
     {name: 'APP_URL', scope: 'Server / Runtime', desc: 'Public base URL injected by the hosting environment for links and endpoints.'},
     {name: 'PORT', scope: 'Server only', desc: 'HTTP server port (defaults to 3000).'},
   ],
   testingChecklist: [
     'Verify Pinterest-style masonry feed preserves natural image aspect ratios across mobile (390px), tablet, and desktop (1440px).',
     'Toggle Dark and Light themes and verify WCAG contrast across navigation, cards, modals, and forms.',
-    'Filter across all 16 categories and combine search keywords with Newest / Popular sorting.',
-    'Open Wallpaper Detail modal: confirm full metadata, download original file, share link copy, comments, like, save to collection, and report.',
+    'Filter across all 17 categories (including Fantasy) and switch between All, Curated, and Global feeds.',
+    'Search Global Live Sources across Wikimedia Commons, Openverse, NASA, and Internet Archive; confirm Unsplash/Pexels honestly report Key required when unset.',
+    'Open a discovered Wallpaper Detail modal: verify License & Provenance panel, attribution copy button, Original source & License terms links, and license-aware download routing.',
     'Create, rename, delete, and toggle Public/Private visibility on user collections.',
     'Test Upload validation: confirm invalid MIME types, oversized files, missing title/category, or unchecked ownership block submission.',
     'Sign in via Google Sign-In popup and confirm profile sync and pending upload visibility.',
-    'Review Admin Dashboard moderation queue: approve/reject pending uploads and resolve/dismiss reports.',
+    'Review Admin Dashboard Global Discovery tab KPIs, provider limits table, manual import runner, schedule controls, and license review queue.',
     'Confirm PWA manifest, icons, service worker registration, and in-app install button behavior.',
     'Confirm Pixora Studio reports honest server configuration status without faking AI image outputs.',
   ],

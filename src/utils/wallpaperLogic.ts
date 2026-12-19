@@ -76,6 +76,23 @@ export function filterAndSortWallpapers(
       return false;
     }
 
+    if (options.sourceFilter && options.sourceFilter !== 'all') {
+      const provider = item.sourceProvider ?? 'pixora';
+      if (options.sourceFilter === 'curated' && provider !== 'pixora') {
+        return false;
+      }
+      if (options.sourceFilter === 'global' && provider === 'pixora') {
+        return false;
+      }
+      if (
+        options.sourceFilter !== 'curated' &&
+        options.sourceFilter !== 'global' &&
+        provider !== options.sourceFilter
+      ) {
+        return false;
+      }
+    }
+
     if (query) {
       const haystack = [
         item.title,

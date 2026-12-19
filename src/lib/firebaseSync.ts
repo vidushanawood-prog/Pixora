@@ -18,6 +18,7 @@ import type {
   CollectionItem,
   CommentItem,
   CreatorProfile,
+  DiscoveredImageRecord,
   ReportItem,
   WallpaperItem,
 } from '../types/pixora';
@@ -308,3 +309,86 @@ export async function moderateWallpaperInFirestore(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function syncDiscoveredImageMetadataToFirestore(record: DiscoveredImageRecord): Promise<void> {
+  if (!db) return;
+  const path = `discovered_images/${record.id}`;
+  try {
+    await setDoc(
+      doc(db, 'discovered_images', record.id),
+      {
+        id: record.id,
+        title: record.title.slice(0, 120),
+        creator: record.creator.slice(0, 100),
+        sourceProvider: record.sourceProvider,
+        sourceExternalId: record.sourceExternalId.slice(0, 160),
+        sourceUrl: record.sourceUrl.slice(0, 1000),
+        previewUrl: record.previewUrl.slice(0, 1000),
+        downloadUrl: record.downloadUrl ? record.downloadUrl.slice(0, 1000) : null,
+        licenseName: record.licenseName.slice(0, 100),
+        licenseUrl: record.licenseUrl.slice(0, 1000),
+        attributionText: record.attributionText.slice(0, 400),
+        attributionRequired: record.attributionRequired,
+        allowsRedistribution: record.allowsRedistribution,
+        allowsCommercialUse: record.allowsCommercialUse,
+        shareAlike: record.shareAlike,
+        storeInFirebaseStorage: record.storeInFirebaseStorage,
+        width: record.width,
+        height: record.height,
+        tags: record.tags.slice(0, 12),
+        category: record.category.slice(0, 40),
+        contentHash: record.contentHash.slice(0, 128),
+        verificationStatus: record.verificationStatus,
+        importedAt: serverTimestamp(),
+      },
+      {merge: true},
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchApprovedDiscoveredFromFirestore(maxCount = 40): Promise<DiscoveredImageRecord[]> {
+  if (!db) return [];
+  try {
+    const q = query(
+      collection(db, 'discovered_images'),
+      where('verificationStatus', '==', 'approved'),
+      limit(maxCount),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id ?? d.id),
+        title: String(data.title ?? ''),
+        description: '',
+        creator: String(data.creator ?? 'Creator'),
+        creatorHandle: String(data.sourceProvider ?? 'external'),
+        sourceProvider: data.sourceProvider as DiscoveredImageRecord['sourceProvider'],
+        sourceExternalId: String(data.sourceExternalId ?? d.id),
+        sourceUrl: String(data.sourceUrl ?? ''),
+        previewUrl: String(data.previewUrl ?? ''),
+        downloadUrl: data.downloadUrl ? String(data.downloadUrl) : null,
+        licenseName: String(data.licenseName ?? 'Open License'),
+        licenseUrl: String(data.licenseUrl ?? ''),
+        attributionText: String(data.attributionText ?? ''),
+        attributionRequired: Boolean(data.attributionRequired),
+        allowsRedistribution: Boolean(data.allowsRedistribution),
+        allowsCommercialUse: Boolean(data.allowsCommercialUse),
+        shareAlike: Boolean(data.shareAlike),
+        storeInFirebaseStorage: Boolean(data.storeInFirebaseStorage),
+        width: Number(data.width ?? 1600),
+        height: Number(data.height ?? 1000),
+        tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+        category: String(data.category ?? 'Nature'),
+        contentHash: String(data.contentHash ?? ''),
+        importedAt: data.importedAt?.toDate?.()?.toISOString?.() ?? new Date().toISOString(),
+        verificationStatus: 'approved',
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+

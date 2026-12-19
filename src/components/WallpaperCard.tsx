@@ -20,6 +20,14 @@ export const WallpaperCard: React.FC<WallpaperCardProps> = ({
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const providerLabel =
+    wallpaper.sourceProvider && wallpaper.sourceProvider !== 'pixora'
+      ? wallpaper.sourceProvider === 'nasa'
+        ? 'NASA'
+        : wallpaper.sourceProvider === 'internet-archive'
+          ? 'Archive'
+          : wallpaper.sourceProvider
+      : null;
 
   const isLiked = likedIds.includes(wallpaper.id);
   const isSaved = savedIds.includes(wallpaper.id);
@@ -160,6 +168,12 @@ export const WallpaperCard: React.FC<WallpaperCardProps> = ({
             <span className={wallpaper.status === 'pending' ? 'text-amber-500 font-medium' : 'text-rose-500 font-medium'}>
               {wallpaper.status === 'pending' ? 'Pending' : 'Rejected'}
             </span>
+          ) : providerLabel ? (
+            <>
+              <span className="capitalize">{providerLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span>{wallpaper.resolutionLabel}</span>
+            </>
           ) : (
             <>
               <span>{wallpaper.resolutionLabel}</span>

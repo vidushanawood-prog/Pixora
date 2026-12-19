@@ -2,7 +2,9 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {
   Bookmark,
   Check,
+  Copy,
   Download,
+  ExternalLink,
   Flag,
   FolderPlus,
   Heart,
@@ -10,6 +12,7 @@ import {
   Minimize2,
   Send,
   Share2,
+  ShieldCheck,
   Smartphone,
   Trash2,
   UserCheck,
@@ -104,22 +107,58 @@ export const WallpaperDetailModal: React.FC = () => {
   const isFollowing = followedCreatorIds.includes(liveWallpaper.creatorId);
   const isOwnWallpaper = liveWallpaper.creatorId === currentProfile.uid;
 
+  const isExternal = Boolean(liveWallpaper.sourceProvider && liveWallpaper.sourceProvider !== 'pixora');
+  const canDirectDownload = !isExternal || liveWallpaper.allowsRedistribution !== false;
+
   const handleDownload = async () => {
+    if (isExternal && !canDirectDownload && liveWallpaper.sourceUrl) {
+      const a = document.createElement('a');
+      a.href = liveWallpaper.sourceUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.click();
+      showToast('Opened original source page (license restricts direct redistribution)');
+      return;
+    }
+
     setDownloading(true);
     try {
-      await downloadWallpaperAsset(
-        liveWallpaper.originalUrl,
-        liveWallpaper.title,
-        liveWallpaper.width,
-        liveWallpaper.height,
-        liveWallpaper.isProcedural,
-      );
-      incrementDownload(liveWallpaper.id);
-      showToast('Download started at full resolution', 'success');
+      if (isExternal && liveWallpaper.originalUrl.startsWith('https://')) {
+        const safeName = liveWallpaper.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60) || 'pixora-wallpaper';
+        const proxyUrl = `/api/discovery/download-proxy?url=${encodeURIComponent(liveWallpaper.originalUrl)}&filename=${encodeURIComponent(safeName)}`;
+        const a = document.createElement('a');
+        a.href = proxyUrl;
+        a.download = `${safeName}.jpg`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        incrementDownload(liveWallpaper.id);
+        showToast('Download started via verified provider proxy', 'success');
+      } else {
+        await downloadWallpaperAsset(
+          liveWallpaper.originalUrl,
+          liveWallpaper.title,
+          liveWallpaper.width,
+          liveWallpaper.height,
+          liveWallpaper.isProcedural,
+        );
+        incrementDownload(liveWallpaper.id);
+        showToast('Download started at full resolution', 'success');
+      }
     } catch {
-      showToast('Unable to download image. Try again.', 'error');
+      showToast('Unable to download image. Try opening the original source.', 'error');
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handleCopyAttribution = async () => {
+    const text = liveWallpaper.attributionText || `${liveWallpaper.title} by ${liveWallpaper.creatorName}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Attribution text copied', 'success');
+    } catch {
+      showToast('Unable to copy attribution text', 'error');
     }
   };
 
@@ -239,7 +278,11 @@ export const WallpaperDetailModal: React.FC = () => {
                   className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#7C5CFF] hover:bg-[#6D4DF2] disabled:opacity-60 px-4 py-3 text-sm font-semibold text-white transition-colors"
                 >
                   <Download className="w-4 h-4" />
-                  {downloading ? 'Preparing...' : 'Download original'}
+                  {downloading
+                    ? 'Preparing...'
+                    : canDirectDownload
+                      ? 'Download original'
+                      : 'Open original source'}
                 </button>
                 <button
                   type="button"
@@ -486,6 +529,69 @@ export const WallpaperDetailModal: React.FC = () => {
                 </dd>
               </div>
             </dl>
+
+            {/* License & Provenance (External Global Discovery Items) */}
+            {isExternal && (
+              <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.02] dark:bg-white/[0.03] p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#111318] dark:text-[#F4F5F8]">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#3B82F6]" />
+                    License &amp; Provenance
+                  </span>
+                  <span className="capitalize text-[#6B7280] dark:text-[#8E95AA]">
+                    {liveWallpaper.sourceProvider}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#3C4252] dark:text-[#C5CAD8]">
+                  <span className="font-medium">{liveWallpaper.licenseName || 'Verified Open License'}</span>
+                  <span>· {liveWallpaper.allowsCommercialUse ? 'Commercial OK' : 'Non-commercial / check terms'}</span>
+                  {liveWallpaper.shareAlike && <span>· Share-Alike</span>}
+                  <span>· {liveWallpaper.storeInFirebaseStorage ? 'Metadata indexed' : 'Remote linked'}</span>
+                </div>
+
+                {liveWallpaper.attributionText && (
+                  <div className="flex items-start justify-between gap-2 rounded-lg bg-white/70 dark:bg-black/25 px-2.5 py-2 border border-black/[0.05] dark:border-white/[0.06]">
+                    <p className="text-[11px] leading-relaxed text-[#4B5263] dark:text-[#B4BAC9]">
+                      {liveWallpaper.attributionText}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyAttribution()}
+                      aria-label="Copy attribution text"
+                      className="p-1 text-[#6B7280] hover:text-[#7C5CFF] shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-4 pt-0.5">
+                  {liveWallpaper.sourceUrl && (
+                    <a
+                      href={liveWallpaper.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[#3B82F6] hover:underline"
+                    >
+                      Original source
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {liveWallpaper.licenseUrl && (
+                    <a
+                      href={liveWallpaper.licenseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[#7C5CFF] dark:text-[#A78BFA] hover:underline"
+                    >
+                      License terms
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Unboxed Tags */}
             {liveWallpaper.tags.length > 0 && (

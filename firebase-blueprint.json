@@ -151,6 +151,66 @@
         "grantedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "grantedAt"]
+    },
+    "DiscoveredImage": {
+      "title": "DiscoveredImage",
+      "description": "Legally verified external wallpaper metadata record (remote URLs & license provenance only; no bulk Storage auto-mirroring).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "creator": { "type": "string", "maxLength": 100 },
+        "sourceProvider": { "type": "string", "enum": ["wikimedia", "openverse", "unsplash", "pexels", "nasa", "internet-archive"] },
+        "sourceExternalId": { "type": "string", "maxLength": 160 },
+        "sourceUrl": { "type": "string", "maxLength": 1000 },
+        "previewUrl": { "type": "string", "maxLength": 1000 },
+        "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "licenseName": { "type": "string", "maxLength": 100 },
+        "licenseUrl": { "type": "string", "maxLength": 1000 },
+        "attributionText": { "type": "string", "maxLength": 400 },
+        "attributionRequired": { "type": "boolean" },
+        "allowsRedistribution": { "type": "boolean" },
+        "allowsCommercialUse": { "type": "boolean" },
+        "shareAlike": { "type": "boolean" },
+        "storeInFirebaseStorage": { "type": "boolean" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "tags": { "type": "array" },
+        "category": { "type": "string", "maxLength": 40 },
+        "contentHash": { "type": "string", "maxLength": 128 },
+        "verificationStatus": { "type": "string", "enum": ["approved", "pending_verification", "excluded"] },
+        "importedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "creator", "sourceProvider", "sourceExternalId", "sourceUrl", "previewUrl", "licenseName", "attributionRequired", "allowsRedistribution", "allowsCommercialUse", "shareAlike", "storeInFirebaseStorage", "width", "height", "category", "contentHash", "verificationStatus", "importedAt"]
+    },
+    "DiscoveryProviderState": {
+      "title": "DiscoveryProviderState",
+      "description": "Admin-only tracking document for external provider rate limits and API usage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestsMade": { "type": "number" },
+        "requestsFailed": { "type": "number" },
+        "rateLimitRemaining": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestsMade", "requestsFailed", "updatedAt"]
+    },
+    "DiscoveryJob": {
+      "title": "DiscoveryJob",
+      "description": "Admin-only audit log for manual and scheduled multi-source wallpaper discovery runs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trigger": { "type": "string", "enum": ["manual", "scheduled", "startup", "search"] },
+        "query": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 40 },
+        "discovered": { "type": "number" },
+        "duplicatesSkipped": { "type": "number" },
+        "failures": { "type": "number" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trigger", "query", "category", "discovered", "duplicatesSkipped", "failures", "completedAt"]
     }
   },
   "firestore": {
@@ -193,6 +253,18 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRole" },
       "description": "Administrator lookup documents (never writable by regular users)."
+    },
+    "/discovered_images/{imageId}": {
+      "schema": { "$ref": "#/entities/DiscoveredImage" },
+      "description": "Legally verified external wallpaper metadata records with license provenance."
+    },
+    "/discovery_providers/{providerId}": {
+      "schema": { "$ref": "#/entities/DiscoveryProviderState" },
+      "description": "Admin-only API rate limit and health metrics per discovery source."
+    },
+    "/discovery_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/DiscoveryJob" },
+      "description": "Admin-only audit trail for scheduled and manual discovery jobs."
     }
   }
 }

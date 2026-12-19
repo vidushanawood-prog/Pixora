@@ -20,6 +20,9 @@ export const DiscoverView: React.FC = () => {
     wallpapers,
     categories,
     collections,
+    discoveredCount,
+    mergeDiscoveredRecords,
+    showToast,
     setActiveView,
     setSelectedWallpaper,
     openCollection,
@@ -28,6 +31,8 @@ export const DiscoverView: React.FC = () => {
   const {theme, toggleTheme} = useTheme();
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [sort, setSort] = useState<FeedSort>('for-you');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'curated' | 'global'>('all');
+  const [fetchingCategory, setFetchingCategory] = useState(false);
 
   const enabledCategories = useMemo(
     () => categories.filter((c) => c.enabled).sort((a, b) => a.order - b.order),
@@ -51,10 +56,34 @@ export const DiscoverView: React.FC = () => {
       filterAndSortWallpapers(wallpapers, {
         category: selectedCategory,
         sort,
+        sourceFilter,
         includePendingForUserId: currentProfile.uid,
       }),
-    [wallpapers, selectedCategory, sort, currentProfile.uid],
+    [wallpapers, selectedCategory, sort, sourceFilter, currentProfile.uid],
   );
+
+  const handleDiscoverCategory = async () => {
+    setFetchingCategory(true);
+    try {
+      const cat = selectedCategory === 'All' ? 'Nature' : selectedCategory;
+      const res = await fetch(
+        `/api/discovery/search?category=${encodeURIComponent(cat)}&perPage=6&licenseMode=open`,
+      );
+      if (!res.ok) throw new Error('Request failed');
+      const data = await res.json();
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        mergeDiscoveredRecords(data.items);
+        setSourceFilter('all');
+        showToast(`Discovered ${data.items.length} legally verified ${cat} wallpapers`, 'success');
+      } else {
+        showToast(`No new open-licensed results returned for ${cat}`);
+      }
+    } catch {
+      showToast('Unable to reach global discovery sources right now.', 'error');
+    } finally {
+      setFetchingCategory(false);
+    }
+  };
 
   const getCoverImage = (ids: string[]) => {
     const first = wallpapers.find((w) => ids.includes(w.id));
@@ -184,30 +213,67 @@ export const DiscoverView: React.FC = () => {
         </div>
       </section>
 
-      {/* Feed Toolbar: Sort Tabs & 16-Category Filter Bar */}
+      {/* Feed Toolbar: Sort Tabs & 17-Category Filter Bar */}
       <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-black/[0.06] dark:border-white/[0.08] pb-3.5">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-black/[0.04] dark:bg-white/[0.05] w-fit">
-            {SORT_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSort(tab.id)}
-                className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  sort === tab.id
-                    ? 'bg-white dark:bg-[#1E1E2B] text-[#111318] dark:text-[#F4F5F8] shadow-sm'
-                    : 'text-[#5A6072] dark:text-[#9CA3B8] hover:text-[#111318] dark:hover:text-[#F4F5F8]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-black/[0.06] dark:border-white/[0.08] pb-3.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-black/[0.04] dark:bg-white/[0.05] w-fit">
+              {SORT_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSort(tab.id)}
+                  className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    sort === tab.id
+                      ? 'bg-white dark:bg-[#1E1E2B] text-[#111318] dark:text-[#F4F5F8] shadow-sm'
+                      : 'text-[#5A6072] dark:text-[#9CA3B8] hover:text-[#111318] dark:hover:text-[#F4F5F8]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-black/[0.04] dark:bg-white/[0.05] w-fit">
+              {(
+                [
+                  {id: 'all', label: 'All'},
+                  {id: 'curated', label: 'Curated'},
+                  {id: 'global', label: `Global (${discoveredCount})`},
+                ] as const
+              ).map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  onClick={() => setSourceFilter(src.id)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                    sourceFilter === src.id
+                      ? 'bg-[#7C5CFF] text-white'
+                      : 'text-[#5A6072] dark:text-[#9CA3B8] hover:text-[#111318] dark:hover:text-[#F4F5F8]'
+                  }`}
+                >
+                  {src.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <p className="text-xs text-[#6B7280] dark:text-[#8E95AA] tabular-nums">
-            Showing {feedWallpapers.length} {feedWallpapers.length === 1 ? 'wallpaper' : 'wallpapers'}
-            {selectedCategory !== 'All' ? ` in ${selectedCategory}` : ''}
-          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-xs text-[#6B7280] dark:text-[#8E95AA] tabular-nums">
+              Showing {feedWallpapers.length} {feedWallpapers.length === 1 ? 'wallpaper' : 'wallpapers'}
+              {selectedCategory !== 'All' ? ` in ${selectedCategory}` : ''}
+            </p>
+            <button
+              type="button"
+              disabled={fetchingCategory}
+              onClick={() => void handleDiscoverCategory()}
+              className="rounded-lg border border-black/12 dark:border-white/15 bg-white dark:bg-[#14141D] hover:border-[#7C5CFF] disabled:opacity-60 px-3.5 py-1.5 text-xs font-medium text-[#111318] dark:text-[#F4F5F8] transition-colors whitespace-nowrap shrink-0"
+            >
+              {fetchingCategory
+                ? 'Discovering…'
+                : `Discover ${selectedCategory === 'All' ? 'more' : selectedCategory}`}
+            </button>
+          </div>
         </div>
 
         <div

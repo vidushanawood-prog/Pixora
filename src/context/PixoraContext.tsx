@@ -1,4 +1,4 @@
-import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import {
   SEED_CATEGORIES,
   SEED_COLLECTIONS,
@@ -11,6 +11,7 @@ import {
   addCommentInFirestore,
   createReportInFirestore,
   createWallpaperDocInFirestore,
+  fetchApprovedDiscoveredFromFirestore,
   fetchApprovedWallpapersFromFirestore,
   moderateWallpaperInFirestore,
   saveCollectionInFirestore,
@@ -21,12 +22,14 @@ import type {
   CollectionItem,
   CommentItem,
   CreatorProfile,
+  DiscoveredImageRecord,
   ModerationStatus,
   NavView,
   ReportItem,
   StudioGenerationRecord,
   WallpaperItem,
 } from '../types/pixora';
+import {discoveredRecordToWallpaperItem} from '../utils/discoveryLogic';
 import {sanitizeSlug} from '../utils/wallpaperLogic';
 import {useAuth} from './AuthContext';
 
@@ -65,6 +68,11 @@ interface PixoraContextValue extends PixoraState {
   toasts: ToastMessage[];
   showToast: (text: string, tone?: ToastMessage['tone']) => void;
   dismissToast: (id: string) => void;
+  // Global discovery state
+  discoveryLoading: boolean;
+  discoveredCount: number;
+  refreshDiscoveredFeed: (category?: string) => Promise<void>;
+  mergeDiscoveredRecords: (records: DiscoveredImageRecord[]) => void;
   // Actions
   toggleLike: (wallpaperId: string) => void;
   toggleSave: (wallpaperId: string) => void;
@@ -112,7 +120,6 @@ function loadInitialState(): PixoraState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_STATE;
     const parsed = JSON.parse(raw) as Partial<PixoraState>;
-    // Merge persisted user records while preserving fresh seed image paths
     const savedWallpapers = Array.isArray(parsed.wallpapers) ? parsed.wallpapers : [];
     const customUploads = savedWallpapers.filter((w) => !SEED_WALLPAPERS.some((s) => s.id === w.id));
     const mergedSeeds = SEED_WALLPAPERS.map((seed) => {
@@ -127,9 +134,16 @@ function loadInitialState(): PixoraState {
       };
     });
 
+    // Always merge newly introduced seed categories (e.g., Fantasy) into persisted lists
+    const savedCats = Array.isArray(parsed.categories) && parsed.categories.length > 0 ? parsed.categories : SEED_CATEGORIES;
+    const missingSeedCats = SEED_CATEGORIES.filter(
+      (sc) => !savedCats.some((existing) => existing.slug === sc.slug || existing.id === sc.id),
+    );
+    const mergedCategories = [...savedCats, ...missingSeedCats];
+
     return {
-      wallpapers: [...customUploads, ...mergedSeeds],
-      categories: Array.isArray(parsed.categories) && parsed.categories.length > 0 ? parsed.categories : SEED_CATEGORIES,
+      wallpapers: [...customUploads.slice(0, 80), ...mergedSeeds],
+      categories: mergedCategories,
       creators: Array.isArray(parsed.creators) && parsed.creators.length > 0 ? parsed.creators : SEED_CREATORS,
       collections: Array.isArray(parsed.collections) && parsed.collections.length > 0 ? parsed.collections : SEED_COLLECTIONS,
       comments: Array.isArray(parsed.comments) ? parsed.comments : SEED_COMMENTS,
@@ -154,17 +168,58 @@ export function PixoraProvider({children}: {children: React.ReactNode}) {
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [discoveryLoading, setDiscoveryLoading] = useState(false);
 
-  // Persist lightweight state (skip huge base64 data URLs if quota fills)
+  // Persist lightweight state capped at 120 wallpapers so localStorage stays fast
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const toSave: PixoraState = {
+        ...state,
+        wallpapers: state.wallpapers.slice(0, 120),
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
     } catch {
       // Ignore quota exceeded errors gracefully
     }
   }, [state]);
 
-  // Pull any remote approved wallpapers from Firestore on boot
+  const mergeDiscoveredRecords = useCallback((records: DiscoveredImageRecord[]) => {
+    if (records.length === 0) return;
+    const mapped = records
+      .filter((r) => r.verificationStatus === 'approved')
+      .map(discoveredRecordToWallpaperItem);
+    if (mapped.length === 0) return;
+
+    setState((prev) => {
+      const existingIds = new Set(prev.wallpapers.map((w) => w.id));
+      const newOnes = mapped.filter((m) => !existingIds.has(m.id));
+      if (newOnes.length === 0) return prev;
+      return {...prev, wallpapers: [...prev.wallpapers, ...newOnes]};
+    });
+  }, []);
+
+  const refreshDiscoveredFeed = useCallback(
+    async (category?: string) => {
+      setDiscoveryLoading(true);
+      try {
+        const params = new URLSearchParams({limit: '60', status: 'approved'});
+        if (category && category !== 'All') params.set('category', category);
+        const res = await fetch(`/api/discovery/feed?${params.toString()}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as {items?: DiscoveredImageRecord[]};
+        if (Array.isArray(data.items) && data.items.length > 0) {
+          mergeDiscoveredRecords(data.items);
+        }
+      } catch {
+        // Offline or server unavailable
+      } finally {
+        setDiscoveryLoading(false);
+      }
+    },
+    [mergeDiscoveredRecords],
+  );
+
+  // Pull remote approved wallpapers + global discovery feed on boot
   useEffect(() => {
     let active = true;
     fetchApprovedWallpapersFromFirestore(30).then((remote) => {
@@ -176,10 +231,26 @@ export function PixoraProvider({children}: {children: React.ReactNode}) {
         return {...prev, wallpapers: [...newOnes, ...prev.wallpapers]};
       });
     });
+    fetchApprovedDiscoveredFromFirestore(30).then((remoteDiscovered) => {
+      if (!active || remoteDiscovered.length === 0) return;
+      mergeDiscoveredRecords(remoteDiscovered);
+    });
+    void refreshDiscoveredFeed();
+    // Re-check once after initial server warm-up completes
+    const timer = setTimeout(() => {
+      if (active) void refreshDiscoveredFeed();
+    }, 3500);
+
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, []);
+  }, [mergeDiscoveredRecords, refreshDiscoveredFeed]);
+
+  const discoveredCount = useMemo(
+    () => state.wallpapers.filter((w) => w.sourceProvider && w.sourceProvider !== 'pixora').length,
+    [state.wallpapers],
+  );
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'default') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -230,7 +301,7 @@ export function PixoraProvider({children}: {children: React.ReactNode}) {
             ? {...w, likesCount: Math.max(0, w.likesCount + (isLiked ? -1 : 1))}
             : w,
         );
-        if (firebaseUser?.emailVerified) {
+        if (firebaseUser?.emailVerified && !wallpaperId.includes('_')) {
           toggleLikeInFirestore(wallpaperId, firebaseUser.uid, !isLiked).catch(() => {});
         }
         return {...prev, likedIds, wallpapers};
@@ -400,7 +471,7 @@ export function PixoraProvider({children}: {children: React.ReactNode}) {
         createdAt: new Date().toISOString(),
       };
       setState((prev) => ({...prev, comments: [newComment, ...prev.comments]}));
-      if (firebaseUser?.emailVerified) {
+      if (firebaseUser?.emailVerified && !wallpaperId.includes('_')) {
         addCommentInFirestore(newComment).catch(() => {});
       }
       showToast('Comment posted', 'success');
@@ -588,6 +659,10 @@ export function PixoraProvider({children}: {children: React.ReactNode}) {
         toasts,
         showToast,
         dismissToast,
+        discoveryLoading,
+        discoveredCount,
+        refreshDiscoveredFeed,
+        mergeDiscoveredRecords,
         toggleLike,
         toggleSave,
         incrementDownload,

@@ -20,6 +20,7 @@ import type {
   ExternalProviderId,
   LicenseVerificationStatus,
 } from '../types/pixora';
+import {fetchJsonChecked} from '../utils/apiClient';
 import {formatCompactCount} from '../utils/wallpaperLogic';
 
 type AdminTab = 'discovery' | 'moderation' | 'reports' | 'categories' | 'users';
@@ -48,6 +49,7 @@ export const AdminDashboardView: React.FC = () => {
   // Global Discovery Engine admin state
   const [stats, setStats] = useState<DiscoveryStatsResponse | null>(null);
   const [loadingStats, setLoadingStats] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importCategory, setImportCategory] = useState('Fantasy');
   const [importQuery, setImportQuery] = useState('');
@@ -58,15 +60,18 @@ export const AdminDashboardView: React.FC = () => {
 
   const loadStats = useCallback(async () => {
     setLoadingStats(true);
+    setStatsError(null);
     try {
-      const res = await fetch('/api/discovery/stats');
-      if (!res.ok) return;
-      const data = (await res.json()) as DiscoveryStatsResponse;
+      const data = await fetchJsonChecked<DiscoveryStatsResponse>('/api/discovery/stats');
       setStats(data);
       setScheduleEnabled(data.schedule.enabled);
       setScheduleInterval(data.schedule.intervalMinutes);
-    } catch {
-      // Ignore transient network errors
+    } catch (err) {
+      setStatsError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load discovery metrics from the server API.',
+      );
     } finally {
       setLoadingStats(false);
     }
@@ -83,7 +88,13 @@ export const AdminDashboardView: React.FC = () => {
       const activeProviders: ExternalProviderId[] = (stats?.byProvider ?? [])
         .filter((p) => p.configured)
         .map((p) => p.id);
-      const res = await fetch('/api/discovery/import', {
+      const data = await fetchJsonChecked<{
+        stats?: DiscoveryStatsResponse;
+        totalAdded: number;
+        totalApproved: number;
+        totalPending: number;
+        totalDuplicates: number;
+      }>('/api/discovery/import', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -94,8 +105,6 @@ export const AdminDashboardView: React.FC = () => {
           perPage: 6,
         }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
       if (data.stats) setStats(data.stats);
       await refreshDiscoveredFeed();
       showToast(
@@ -112,7 +121,7 @@ export const AdminDashboardView: React.FC = () => {
   const handleSaveSchedule = async () => {
     setSavingSchedule(true);
     try {
-      const res = await fetch('/api/discovery/schedule', {
+      await fetchJsonChecked('/api/discovery/schedule', {
         method: 'PUT',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -120,11 +129,10 @@ export const AdminDashboardView: React.FC = () => {
           intervalMinutes: scheduleInterval,
         }),
       });
-      if (!res.ok) throw new Error('Unable to update schedule');
       await loadStats();
       showToast(scheduleEnabled ? `Scheduled discovery active every ${scheduleInterval}m` : 'Scheduled discovery paused', 'success');
-    } catch {
-      showToast('Failed to update discovery schedule', 'error');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update discovery schedule', 'error');
     } finally {
       setSavingSchedule(false);
     }
@@ -132,18 +140,19 @@ export const AdminDashboardView: React.FC = () => {
 
   const handleReviewRecord = async (id: string, status: LicenseVerificationStatus) => {
     try {
-      const res = await fetch(`/api/discovery/records/${encodeURIComponent(id)}/status`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({status}),
-      });
-      if (!res.ok) throw new Error('Update failed');
-      const data = await res.json();
+      const data = await fetchJsonChecked<{stats?: DiscoveryStatsResponse}>(
+        `/api/discovery/records/${encodeURIComponent(id)}/status`,
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({status}),
+        },
+      );
       if (data.stats) setStats(data.stats);
       await refreshDiscoveredFeed();
       showToast(`License status updated to ${status.replace('_', ' ')}`, 'success');
-    } catch {
-      showToast('Could not update verification status.', 'error');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update verification status.', 'error');
     }
   };
 
@@ -231,6 +240,11 @@ export const AdminDashboardView: React.FC = () => {
       {/* ── GLOBAL DISCOVERY ENGINE TAB ── */}
       {tab === 'discovery' && (
         <div className="space-y-6">
+          {statsError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-200">
+              <span className="font-semibold">Discovery API unavailable:</span> {statsError}
+            </div>
+          )}
           {/* 7 Discovery KPI Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
             {[

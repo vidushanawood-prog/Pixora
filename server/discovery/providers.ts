@@ -234,6 +234,7 @@ async function fetchWikimedia(params: ProviderSearchParams): Promise<ProviderFet
   const url = new URL('https://commons.wikimedia.org/w/api.php');
   url.searchParams.set('action', 'query');
   url.searchParams.set('format', 'json');
+  url.searchParams.set('origin', '*');
   url.searchParams.set('generator', 'search');
   url.searchParams.set('gsrnamespace', '6');
   url.searchParams.set('gsrsearch', searchQuery);
@@ -585,12 +586,9 @@ async function fetchNasa(params: ProviderSearchParams): Promise<ProviderFetchRes
     const previewUrl = sanitizeExternalUrl(previewLink);
     if (!previewUrl) continue;
 
-    const origCandidate = previewUrl.includes('~thumb.')
-      ? previewUrl.replace('~thumb.', '~large.')
-      : previewUrl.includes('~small.')
-        ? previewUrl.replace('~small.', '~large.')
-        : previewUrl;
-    const origUrl = sanitizeExternalUrl(origCandidate) || previewUrl;
+    // Use the verified NASA preview URL returned by the official API instead of guessing
+    // ~large.jpg derivatives (which frequently return HTTP 403 for archive items).
+    const origUrl = previewUrl;
     const sourceUrl = sanitizeExternalUrl(canonicalLink) || `https://images.nasa.gov/details/${encodeURIComponent(nasaId)}`;
 
     const cleanTitle = stripHtmlTags(meta?.title || nasaId).slice(0, 100);

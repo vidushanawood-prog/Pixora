@@ -1,10 +1,13 @@
 // server.ts
-import express from "express";
-import dotenv from "dotenv";
-import net from "node:net";
+import express2 from "express";
 import path2 from "path";
 import fs2 from "fs";
 import { fileURLToPath } from "url";
+
+// server/app.ts
+import express from "express";
+import dotenv from "dotenv";
+import net from "node:net";
 import { GoogleGenAI } from "@google/genai";
 
 // src/utils/wallpaperLogic.ts
@@ -386,6 +389,7 @@ async function fetchWikimedia(params) {
   const url = new URL("https://commons.wikimedia.org/w/api.php");
   url.searchParams.set("action", "query");
   url.searchParams.set("format", "json");
+  url.searchParams.set("origin", "*");
   url.searchParams.set("generator", "search");
   url.searchParams.set("gsrnamespace", "6");
   url.searchParams.set("gsrsearch", searchQuery);
@@ -630,8 +634,7 @@ async function fetchNasa(params) {
     const canonicalLink = item.links?.find((l) => l.rel === "canonical" && l.href)?.href;
     const previewUrl = sanitizeExternalUrl(previewLink);
     if (!previewUrl) continue;
-    const origCandidate = previewUrl.includes("~thumb.") ? previewUrl.replace("~thumb.", "~large.") : previewUrl.includes("~small.") ? previewUrl.replace("~small.", "~large.") : previewUrl;
-    const origUrl = sanitizeExternalUrl(origCandidate) || previewUrl;
+    const origUrl = previewUrl;
     const sourceUrl = sanitizeExternalUrl(canonicalLink) || `https://images.nasa.gov/details/${encodeURIComponent(nasaId)}`;
     const cleanTitle = stripHtmlTags(meta?.title || nasaId).slice(0, 100);
     const description = stripHtmlTags(meta?.description || "").slice(0, 420);
@@ -1037,10 +1040,14 @@ var DiscoveryStore = class {
       if (Array.isArray(parsed.records)) {
         for (const rec of parsed.records.slice(-MAX_RECORDS)) {
           if (!rec?.id || !rec?.sourceProvider || !rec?.sourceExternalId) continue;
-          this.records.set(rec.id, rec);
-          this.sourceKeys.add(computeSourceDedupKey(rec.sourceProvider, rec.sourceExternalId));
-          if (rec.contentHash) this.contentHashes.add(rec.contentHash);
-          this.fingerprints.add(computeMetadataFingerprint(rec.title, rec.creator, rec.width, rec.height));
+          if (/^https:\/\/images-assets\.nasa\.gov\/image\/.*~large\./i.test(rec.previewUrl || "") || /^https:\/\/api\.openverse\.org\/v1\/images\/[^/]+\/thumb\//i.test(rec.previewUrl || "")) {
+            continue;
+          }
+          const sanitizedRec = rec.sourceProvider === "nasa" && rec.downloadUrl && /~large\./i.test(rec.downloadUrl) ? { ...rec, downloadUrl: rec.previewUrl } : rec;
+          this.records.set(sanitizedRec.id, sanitizedRec);
+          this.sourceKeys.add(computeSourceDedupKey(sanitizedRec.sourceProvider, sanitizedRec.sourceExternalId));
+          if (sanitizedRec.contentHash) this.contentHashes.add(sanitizedRec.contentHash);
+          this.fingerprints.add(computeMetadataFingerprint(sanitizedRec.title, sanitizedRec.creator, sanitizedRec.width, sanitizedRec.height));
         }
       }
       if (Array.isArray(parsed.jobs)) {
@@ -1059,6 +1066,7 @@ var DiscoveryStore = class {
     }
   }
   schedulePersist() {
+    if (process.env.VERCEL === "1") return;
     if (this.persistTimer) clearTimeout(this.persistTimer);
     this.persistTimer = setTimeout(() => {
       try {
@@ -1409,39 +1417,46 @@ function refreshScheduler() {
     });
   }, intervalMs);
 }
-var startupWarmed = false;
+var warmPromise = null;
+function ensureWarmIndex(timeoutMs = 8e3) {
+  if (discoveryStore.getTotalCount() >= 8) {
+    return Promise.resolve();
+  }
+  if (!warmPromise) {
+    const seeds = [
+      { category: "Space", query: "nebula galaxy deep space" },
+      { category: "Nature", query: "mountain lake sunset landscape" },
+      { category: "Fantasy", query: "fantasy castle misty mountain" }
+    ];
+    warmPromise = Promise.all(
+      seeds.map(
+        (s) => runGlobalSearch({
+          query: s.query,
+          category: s.category,
+          providers: ["wikimedia", "openverse", "nasa", "internet-archive"],
+          page: 1,
+          perPage: 5,
+          licenseMode: "all",
+          trigger: "startup",
+          bypassCache: true
+        }).catch(() => {
+        })
+      )
+    ).then(() => void 0).finally(() => {
+      warmPromise = null;
+    });
+  }
+  return Promise.race([
+    warmPromise,
+    new Promise((resolve) => setTimeout(resolve, timeoutMs))
+  ]);
+}
 function warmInitialDiscoveryIndex() {
-  if (startupWarmed) return;
-  startupWarmed = true;
-  if (discoveryStore.getTotalCount() >= 12) return;
-  const seeds = [
-    { category: "Space", query: "nebula galaxy deep space" },
-    { category: "Nature", query: "mountain lake sunset landscape" },
-    { category: "Fantasy", query: "fantasy castle misty mountain" }
-  ];
-  void (async () => {
-    for (const s of seeds) {
-      await runGlobalSearch({
-        query: s.query,
-        category: s.category,
-        providers: ["wikimedia", "openverse", "nasa", "internet-archive"],
-        page: 1,
-        perPage: 5,
-        licenseMode: "all",
-        trigger: "startup",
-        bypassCache: true
-      }).catch(() => {
-      });
-    }
-  })();
+  void ensureWarmIndex(15e3);
 }
 
-// server.ts
+// server/app.ts
 dotenv.config();
-var __filename = fileURLToPath(import.meta.url);
-var __dirname = path2.dirname(__filename);
-var PORT = Number(process.env.PORT) || 3e3;
-var isProd = process.env.NODE_ENV === "production";
 function isPrivateOrBlockedHost(hostname) {
   const lower = hostname.toLowerCase();
   if (lower === "localhost" || lower.endsWith(".local") || lower.endsWith(".internal")) return true;
@@ -1466,13 +1481,20 @@ function parseProviderList(raw) {
   const cleaned = list.map((s) => s.trim().toLowerCase()).filter((s) => valid.has(s));
   return cleaned.length > 0 ? cleaned : void 0;
 }
-async function startServer() {
+function createPixoraApiApp(options) {
   const app = express();
   app.use(express.json({ limit: "2mb" }));
   app.get("/api/health", (_req, res) => {
-    res.json({ status: "ok", service: "pixora-api" });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      status: "ok",
+      service: "pixora-api",
+      runtime: options?.isServerless ? "serverless" : "node",
+      indexedCount: discoveryStore.getTotalCount()
+    });
   });
   app.get("/api/discovery/providers", (_req, res) => {
+    res.setHeader("Cache-Control", "s-maxage=120, stale-while-revalidate=300");
     const stats = discoveryStore.getStats();
     res.json({
       providers: stats.byProvider.map((p) => ({
@@ -1481,20 +1503,42 @@ async function startServer() {
       }))
     });
   });
-  app.get("/api/discovery/stats", (_req, res) => {
-    res.json(discoveryStore.getStats());
+  app.get("/api/discovery/stats", async (_req, res) => {
+    try {
+      if (options?.isServerless) {
+        await ensureWarmIndex(6e3);
+      }
+      res.setHeader("Cache-Control", "no-store");
+      res.json(discoveryStore.getStats());
+    } catch (err) {
+      res.status(500).json({
+        error: "STATS_FAILED",
+        message: err instanceof Error ? err.message : "Unable to load discovery stats."
+      });
+    }
   });
-  app.get("/api/discovery/feed", (req, res) => {
-    const category = typeof req.query.category === "string" ? req.query.category : void 0;
-    const providerRaw = typeof req.query.provider === "string" ? req.query.provider.trim().toLowerCase() : void 0;
-    const validProviders = new Set(PROVIDER_DEFINITIONS.map((p) => p.id));
-    const provider = providerRaw && validProviders.has(providerRaw) ? providerRaw : void 0;
-    const statusRaw = typeof req.query.status === "string" ? req.query.status : "approved";
-    const status = statusRaw === "all" || statusRaw === "pending_verification" || statusRaw === "excluded" ? statusRaw : "approved";
-    const limit = Math.max(1, Math.min(100, Number(req.query.limit ?? 60)));
-    const offset = Math.max(0, Number(req.query.offset ?? 0));
-    const result = discoveryStore.getFeed({ category, provider, status, limit, offset });
-    res.json(result);
+  app.get("/api/discovery/feed", async (req, res) => {
+    try {
+      const category = typeof req.query.category === "string" ? req.query.category : void 0;
+      const providerRaw = typeof req.query.provider === "string" ? req.query.provider.trim().toLowerCase() : void 0;
+      const validProviders = new Set(PROVIDER_DEFINITIONS.map((p) => p.id));
+      const provider = providerRaw && validProviders.has(providerRaw) ? providerRaw : void 0;
+      const statusRaw = typeof req.query.status === "string" ? req.query.status : "approved";
+      const status = statusRaw === "all" || statusRaw === "pending_verification" || statusRaw === "excluded" ? statusRaw : "approved";
+      const limit = Math.max(1, Math.min(100, Number(req.query.limit ?? 60)));
+      const offset = Math.max(0, Number(req.query.offset ?? 0));
+      if (discoveryStore.getTotalCount() < 8) {
+        await ensureWarmIndex(options?.isServerless ? 9e3 : 4e3);
+      }
+      const result = discoveryStore.getFeed({ category, provider, status, limit, offset });
+      res.setHeader("Cache-Control", "s-maxage=300, stale-while-revalidate=600");
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: "FEED_FAILED",
+        message: err instanceof Error ? err.message : "Unable to load discovery feed."
+      });
+    }
   });
   app.get("/api/discovery/search", async (req, res) => {
     try {
@@ -1513,6 +1557,7 @@ async function startServer() {
         licenseMode,
         trigger: "search"
       });
+      res.setHeader("Cache-Control", "s-maxage=180, stale-while-revalidate=300");
       res.json(response);
     } catch (err) {
       res.status(500).json({
@@ -1565,7 +1610,9 @@ async function startServer() {
       categories: Array.isArray(categories) ? categories.map(String).map((s) => s.slice(0, 40)).filter(Boolean).slice(0, 17) : void 0,
       providers: parseProviderList(providers)
     });
-    refreshScheduler();
+    if (!options?.isServerless) {
+      refreshScheduler();
+    }
     res.json({ schedule: updated });
   });
   app.get("/api/discovery/download-proxy", async (req, res) => {
@@ -1616,6 +1663,7 @@ async function startServer() {
       res.setHeader("Content-Type", contentType);
       res.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
       res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "s-maxage=3600, stale-while-revalidate=86400");
       const buffer = Buffer.from(await upstream.arrayBuffer());
       if (buffer.length > 25 * 1024 * 1024) {
         res.status(413).json({ error: "FILE_TOO_LARGE", message: "Image exceeds 25 MB download limit." });
@@ -1701,6 +1749,19 @@ async function startServer() {
       });
     }
   });
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "NOT_FOUND", message: "API route not found." });
+  });
+  return app;
+}
+
+// server.ts
+var __filename = fileURLToPath(import.meta.url);
+var __dirname = path2.dirname(__filename);
+var PORT = Number(process.env.PORT) || 3e3;
+var isProd = process.env.NODE_ENV === "production";
+async function startServer() {
+  const app = createPixoraApiApp({ isServerless: false });
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -1711,8 +1772,16 @@ async function startServer() {
   } else {
     const distPath = path2.resolve(__dirname, "..", "dist");
     const fallbackDist = path2.resolve(__dirname, "dist");
-    const staticDir = fs2.existsSync(distPath) ? distPath : fallbackDist;
-    app.use(express.static(staticDir));
+    const cwdDist = path2.resolve(process.cwd(), "dist");
+    const staticDir = fs2.existsSync(distPath) ? distPath : fs2.existsSync(fallbackDist) ? fallbackDist : cwdDist;
+    app.use(
+      "/assets",
+      express2.static(path2.join(staticDir, "assets"), {
+        maxAge: "1y",
+        immutable: true
+      })
+    );
+    app.use(express2.static(staticDir));
     app.get("*", (_req, res) => {
       res.sendFile(path2.join(staticDir, "index.html"));
     });

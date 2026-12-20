@@ -3,7 +3,9 @@ import {ArrowRight, Moon, Sun} from 'lucide-react';
 import {useAuth} from '../context/AuthContext';
 import {usePixora} from '../context/PixoraContext';
 import {useTheme} from '../context/ThemeContext';
-import type {FeedSort} from '../types/pixora';
+import type {DiscoveredImageRecord, FeedSort} from '../types/pixora';
+import {fetchJsonChecked, isApiUnavailableError} from '../utils/apiClient';
+import {fetchClientDiscoverySearch} from '../utils/clientDiscoveryFallback';
 import {filterAndSortWallpapers} from '../utils/wallpaperLogic';
 import {MasonryGrid} from './MasonryGrid';
 import {PWAInstallButton} from './PWAInstallButton';
@@ -21,6 +23,8 @@ export const DiscoverView: React.FC = () => {
     categories,
     collections,
     discoveredCount,
+    discoveryLoading,
+    discoveryError,
     mergeDiscoveredRecords,
     showToast,
     setActiveView,
@@ -66,20 +70,33 @@ export const DiscoverView: React.FC = () => {
     setFetchingCategory(true);
     try {
       const cat = selectedCategory === 'All' ? 'Nature' : selectedCategory;
-      const res = await fetch(
-        `/api/discovery/search?category=${encodeURIComponent(cat)}&perPage=6&licenseMode=open`,
-      );
-      if (!res.ok) throw new Error('Request failed');
-      const data = await res.json();
-      if (Array.isArray(data.items) && data.items.length > 0) {
-        mergeDiscoveredRecords(data.items);
+      let items: DiscoveredImageRecord[] = [];
+      try {
+        const data = await fetchJsonChecked<{items?: DiscoveredImageRecord[]}>(
+          `/api/discovery/search?category=${encodeURIComponent(cat)}&perPage=6&licenseMode=open`,
+        );
+        items = Array.isArray(data.items) ? data.items : [];
+      } catch (err) {
+        if (!isApiUnavailableError(err)) throw err;
+        const direct = await fetchClientDiscoverySearch({
+          category: cat,
+          perPage: 6,
+          licenseMode: 'open',
+        });
+        items = direct.items;
+      }
+      if (items.length > 0) {
+        mergeDiscoveredRecords(items);
         setSourceFilter('all');
-        showToast(`Discovered ${data.items.length} legally verified ${cat} wallpapers`, 'success');
+        showToast(`Discovered ${items.length} legally verified ${cat} wallpapers`, 'success');
       } else {
         showToast(`No new open-licensed results returned for ${cat}`);
       }
-    } catch {
-      showToast('Unable to reach global discovery sources right now.', 'error');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to reach global discovery sources right now.',
+        'error',
+      );
     } finally {
       setFetchingCategory(false);
     }
@@ -313,12 +330,25 @@ export const DiscoverView: React.FC = () => {
         </div>
 
         {/* Pinterest-Style Masonry Feed */}
+        {sourceFilter === 'global' && discoveryError && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
+            {discoveryError}
+          </div>
+        )}
         <div className="pt-2">
           <MasonryGrid
             items={feedWallpapers}
             showStatus
-            emptyTitle={`No wallpapers in ${selectedCategory}`}
-            emptySubtitle="Select another category or upload the first wallpaper for this category."
+            emptyTitle={
+              sourceFilter === 'global' && discoveryLoading
+                ? 'Loading global wallpapers…'
+                : `No wallpapers in ${selectedCategory}`
+            }
+            emptySubtitle={
+              sourceFilter === 'global'
+                ? 'Click Discover above or switch to Search → Global Live Sources to query official open APIs.'
+                : 'Select another category or upload the first wallpaper for this category.'
+            }
           />
         </div>
       </section>

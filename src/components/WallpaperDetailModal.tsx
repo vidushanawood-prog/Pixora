@@ -10,6 +10,7 @@ import {
   Heart,
   Maximize2,
   Minimize2,
+  RotateCw,
   Send,
   Share2,
   ShieldCheck,
@@ -64,12 +65,19 @@ export const WallpaperDetailModal: React.FC = () => {
   const [reportReason, setReportReason] = useState('Copyright concern');
   const [reportDetails, setReportDetails] = useState('');
   const [commentText, setCommentText] = useState('');
+  const [previewLoaded, setPreviewLoaded] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [previewTriedFallback, setPreviewTriedFallback] = useState(false);
+  const [previewRetryKey, setPreviewRetryKey] = useState(0);
 
   useEffect(() => {
     setZoomed(false);
     setShowCollectionPicker(false);
     setShowAndroidSheet(false);
     setShowReportModal(false);
+    setPreviewLoaded(false);
+    setPreviewFailed(false);
+    setPreviewTriedFallback(false);
   }, [selectedWallpaper?.id]);
 
   useEffect(() => {
@@ -125,13 +133,26 @@ export const WallpaperDetailModal: React.FC = () => {
     try {
       if (isExternal && liveWallpaper.originalUrl.startsWith('https://')) {
         const safeName = liveWallpaper.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60) || 'pixora-wallpaper';
-        const proxyUrl = `/api/discovery/download-proxy?url=${encodeURIComponent(liveWallpaper.originalUrl)}&filename=${encodeURIComponent(safeName)}`;
+        const targetUrl =
+          previewTriedFallback && liveWallpaper.thumbnailUrl.startsWith('https://')
+            ? liveWallpaper.thumbnailUrl
+            : liveWallpaper.originalUrl;
+        const proxyUrl = `/api/discovery/download-proxy?url=${encodeURIComponent(targetUrl)}&filename=${encodeURIComponent(safeName)}`;
+        const response = await fetch(proxyUrl);
+        const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+        if (!response.ok || !contentType.startsWith('image/')) {
+          throw new Error(`Proxy returned HTTP ${response.status}`);
+        }
+        const blob = await response.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const ext = contentType.includes('png') ? 'png' : contentType.includes('webp') ? 'webp' : 'jpg';
         const a = document.createElement('a');
-        a.href = proxyUrl;
-        a.download = `${safeName}.jpg`;
+        a.href = blobUrl;
+        a.download = `${safeName}.${ext}`;
         document.body.appendChild(a);
         a.click();
         a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
         incrementDownload(liveWallpaper.id);
         showToast('Download started via verified provider proxy', 'success');
       } else {
@@ -146,7 +167,16 @@ export const WallpaperDetailModal: React.FC = () => {
         showToast('Download started at full resolution', 'success');
       }
     } catch {
-      showToast('Unable to download image. Try opening the original source.', 'error');
+      if (isExternal && liveWallpaper.sourceUrl) {
+        const a = document.createElement('a');
+        a.href = liveWallpaper.sourceUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.click();
+        showToast('Download proxy unavailable — opened original source page instead.', 'default');
+      } else {
+        showToast('Unable to download image. Try opening the original source.', 'error');
+      }
     } finally {
       setDownloading(false);
     }
@@ -242,16 +272,74 @@ export const WallpaperDetailModal: React.FC = () => {
         {/* Main Split Content */}
         <div className="grid grid-cols-1 lg:grid-cols-12">
           {/* Preview Stage */}
-          <div className="lg:col-span-7 bg-[#101018] flex items-center justify-center p-4 md:p-8 min-h-[340px] max-h-[76vh] overflow-auto">
-            <img
-              src={liveWallpaper.originalUrl}
-              alt={liveWallpaper.title}
-              referrerPolicy="no-referrer"
-              onClick={() => setZoomed((z) => !z)}
-              className={`rounded-xl shadow-2xl cursor-zoom-in transition-transform duration-300 ${
-                zoomed ? 'max-w-none w-[140%] cursor-zoom-out' : 'max-h-[68vh] w-auto object-contain'
-              }`}
-            />
+          <div className="relative lg:col-span-7 bg-[#101018] flex items-center justify-center p-4 md:p-8 min-h-[340px] max-h-[76vh] overflow-auto">
+            {!previewLoaded && !previewFailed && (
+              <div
+                aria-hidden="true"
+                className="w-full h-[360px] rounded-xl skeleton-shimmer bg-gradient-to-r from-white/[0.04] via-white/[0.1] to-white/[0.04]"
+              />
+            )}
+            {previewFailed ? (
+              <div className="flex flex-col items-center justify-center text-center gap-3 p-6">
+                <p className="text-sm font-medium text-white/90">
+                  Preview image could not be loaded from the remote provider.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewFailed(false);
+                      setPreviewLoaded(false);
+                      setPreviewTriedFallback(false);
+                      setPreviewRetryKey((k) => k + 1);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 px-3.5 py-2 text-xs font-medium text-white transition-colors"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    Retry preview
+                  </button>
+                  {liveWallpaper.sourceUrl && (
+                    <a
+                      href={liveWallpaper.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#7C5CFF] hover:bg-[#6D4DF2] px-3.5 py-2 text-xs font-medium text-white transition-colors"
+                    >
+                      Open source
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <img
+                key={`${liveWallpaper.id}-${previewRetryKey}-${previewTriedFallback ? 'thumb' : 'orig'}`}
+                src={
+                  previewTriedFallback && liveWallpaper.thumbnailUrl
+                    ? liveWallpaper.thumbnailUrl
+                    : liveWallpaper.originalUrl
+                }
+                alt={liveWallpaper.title}
+                referrerPolicy="no-referrer"
+                onLoad={() => setPreviewLoaded(true)}
+                onError={() => {
+                  if (
+                    !previewTriedFallback &&
+                    liveWallpaper.thumbnailUrl &&
+                    liveWallpaper.thumbnailUrl !== liveWallpaper.originalUrl
+                  ) {
+                    setPreviewTriedFallback(true);
+                    setPreviewLoaded(false);
+                  } else {
+                    setPreviewFailed(true);
+                  }
+                }}
+                onClick={() => setZoomed((z) => !z)}
+                className={`rounded-xl shadow-2xl cursor-zoom-in transition-all duration-300 ${
+                  previewLoaded ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
+                } ${zoomed ? 'max-w-none w-[140%] cursor-zoom-out' : 'max-h-[68vh] w-auto object-contain'}`}
+              />
+            )}
           </div>
 
           {/* Info & Actions Column */}

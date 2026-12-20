@@ -216,31 +216,44 @@ export function refreshScheduler(): void {
   }, intervalMs);
 }
 
-let startupWarmed = false;
+let warmPromise: Promise<void> | null = null;
+
+export function ensureWarmIndex(timeoutMs = 8000): Promise<void> {
+  if (discoveryStore.getTotalCount() >= 8) {
+    return Promise.resolve();
+  }
+  if (!warmPromise) {
+    const seeds: Array<{category: string; query: string}> = [
+      {category: 'Space', query: 'nebula galaxy deep space'},
+      {category: 'Nature', query: 'mountain lake sunset landscape'},
+      {category: 'Fantasy', query: 'fantasy castle misty mountain'},
+    ];
+    warmPromise = Promise.all(
+      seeds.map((s) =>
+        runGlobalSearch({
+          query: s.query,
+          category: s.category,
+          providers: ['wikimedia', 'openverse', 'nasa', 'internet-archive'],
+          page: 1,
+          perPage: 5,
+          licenseMode: 'all',
+          trigger: 'startup',
+          bypassCache: true,
+        }).catch(() => {}),
+      ),
+    )
+      .then(() => undefined)
+      .finally(() => {
+        warmPromise = null;
+      });
+  }
+
+  return Promise.race([
+    warmPromise,
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
+}
 
 export function warmInitialDiscoveryIndex(): void {
-  if (startupWarmed) return;
-  startupWarmed = true;
-  if (discoveryStore.getTotalCount() >= 12) return;
-
-  const seeds: Array<{category: string; query: string}> = [
-    {category: 'Space', query: 'nebula galaxy deep space'},
-    {category: 'Nature', query: 'mountain lake sunset landscape'},
-    {category: 'Fantasy', query: 'fantasy castle misty mountain'},
-  ];
-
-  void (async () => {
-    for (const s of seeds) {
-      await runGlobalSearch({
-        query: s.query,
-        category: s.category,
-        providers: ['wikimedia', 'openverse', 'nasa', 'internet-archive'],
-        page: 1,
-        perPage: 5,
-        licenseMode: 'all',
-        trigger: 'startup',
-        bypassCache: true,
-      }).catch(() => {});
-    }
-  })();
+  void ensureWarmIndex(15_000);
 }

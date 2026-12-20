@@ -8,6 +8,11 @@ import type {
   FeedSort,
   ProviderStatusInfo,
 } from '../types/pixora';
+import {fetchJsonChecked, isApiUnavailableError} from '../utils/apiClient';
+import {
+  FALLBACK_PROVIDER_LIST,
+  fetchClientDiscoverySearch,
+} from '../utils/clientDiscoveryFallback';
 import {discoveredRecordToWallpaperItem} from '../utils/discoveryLogic';
 import {filterAndSortWallpapers, getSearchSuggestions} from '../utils/wallpaperLogic';
 import {MasonryGrid} from './MasonryGrid';
@@ -49,13 +54,14 @@ export const SearchView: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/discovery/providers')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: {providers?: ProviderStatusInfo[]} | null) => {
+    fetchJsonChecked<{providers?: ProviderStatusInfo[]}>('/api/discovery/providers')
+      .then((data) => {
         if (!active || !data?.providers) return;
         setProviders(data.providers);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setProviders(FALLBACK_PROVIDER_LIST);
+      });
     return () => {
       active = false;
     };
@@ -103,11 +109,22 @@ export const SearchView: React.FC = () => {
           perPage: '6',
           licenseMode,
         });
-        const res = await fetch(`/api/discovery/search?${params.toString()}`);
-        if (!res.ok) {
-          throw new Error(`Discovery search returned HTTP ${res.status}`);
+        let payload: DiscoverySearchResponse;
+        try {
+          payload = await fetchJsonChecked<DiscoverySearchResponse>(
+            `/api/discovery/search?${params.toString()}`,
+          );
+        } catch (err) {
+          if (!isApiUnavailableError(err)) throw err;
+          payload = await fetchClientDiscoverySearch({
+            query: targetQuery,
+            category: targetCategory,
+            providers: selectedProviders,
+            page: targetPage,
+            perPage: 6,
+            licenseMode,
+          });
         }
-        const payload = (await res.json()) as DiscoverySearchResponse;
         setGlobalPage(targetPage);
         setGlobalResults((prev) =>
           opts?.append && prev

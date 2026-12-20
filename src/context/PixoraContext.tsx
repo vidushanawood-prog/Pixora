@@ -29,6 +29,8 @@ import type {
   StudioGenerationRecord,
   WallpaperItem,
 } from '../types/pixora';
+import {fetchJsonChecked, isApiUnavailableError} from '../utils/apiClient';
+import {fetchClientDiscoveryFeed} from '../utils/clientDiscoveryFallback';
 import {discoveredRecordToWallpaperItem} from '../utils/discoveryLogic';
 import {sanitizeSlug} from '../utils/wallpaperLogic';
 import {useAuth} from './AuthContext';
@@ -70,6 +72,7 @@ interface PixoraContextValue extends PixoraState {
   dismissToast: (id: string) => void;
   // Global discovery state
   discoveryLoading: boolean;
+  discoveryError: string | null;
   discoveredCount: number;
   refreshDiscoveredFeed: (category?: string) => Promise<void>;
   mergeDiscoveredRecords: (records: DiscoveredImageRecord[]) => void;
@@ -121,7 +124,19 @@ function loadInitialState(): PixoraState {
     if (!raw) return DEFAULT_STATE;
     const parsed = JSON.parse(raw) as Partial<PixoraState>;
     const savedWallpapers = Array.isArray(parsed.wallpapers) ? parsed.wallpapers : [];
-    const customUploads = savedWallpapers.filter((w) => !SEED_WALLPAPERS.some((s) => s.id === w.id));
+    const customUploads = savedWallpapers.filter((w) => {
+      if (SEED_WALLPAPERS.some((s) => s.id === w.id)) return false;
+      const thumb = typeof w.thumbnailUrl === 'string' ? w.thumbnailUrl : '';
+      const orig = typeof w.originalUrl === 'string' ? w.originalUrl : '';
+      // Drop stale unbundled dev paths that break on production deployments
+      if (thumb.startsWith('/src/assets/images/') || orig.startsWith('/src/assets/images/')) return false;
+      // Drop stale Openverse thumbnail proxy URLs that frequently expire or 404
+      if (/^https:\/\/api\.openverse\.org\/v1\/images\/[^/]+\/thumb\//i.test(thumb)) return false;
+      // Drop previously guessed NASA ~large.jpg URLs known to return HTTP 403
+      if (/^https:\/\/images-assets\.nasa\.gov\/image\/.*~large\./i.test(orig)) return false;
+      if (/^https:\/\/images-assets\.nasa\.gov\/image\/.*~large\./i.test(thumb)) return false;
+      return true;
+    });
     const mergedSeeds = SEED_WALLPAPERS.map((seed) => {
       const override = savedWallpapers.find((w) => w.id === seed.id);
       if (!override) return seed;
@@ -169,6 +184,7 @@ export function PixoraProvider({children}: {children: React.ReactNode}) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [discoveryLoading, setDiscoveryLoading] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
 
   // Persist lightweight state capped at 120 wallpapers so localStorage stays fast
   useEffect(() => {
@@ -201,17 +217,38 @@ export function PixoraProvider({children}: {children: React.ReactNode}) {
   const refreshDiscoveredFeed = useCallback(
     async (category?: string) => {
       setDiscoveryLoading(true);
+      setDiscoveryError(null);
       try {
         const params = new URLSearchParams({limit: '60', status: 'approved'});
         if (category && category !== 'All') params.set('category', category);
-        const res = await fetch(`/api/discovery/feed?${params.toString()}`);
-        if (!res.ok) return;
-        const data = (await res.json()) as {items?: DiscoveredImageRecord[]};
+        const data = await fetchJsonChecked<{items?: DiscoveredImageRecord[]}>(
+          `/api/discovery/feed?${params.toString()}`,
+        );
         if (Array.isArray(data.items) && data.items.length > 0) {
           mergeDiscoveredRecords(data.items);
         }
-      } catch {
-        // Offline or server unavailable
+      } catch (err) {
+        if (isApiUnavailableError(err)) {
+          try {
+            const directItems = await fetchClientDiscoveryFeed({category, limit: 36});
+            if (directItems.length > 0) {
+              mergeDiscoveredRecords(directItems);
+              setDiscoveryError(null);
+            } else {
+              setDiscoveryError('Global discovery returned no open-licensed images right now.');
+            }
+          } catch (directErr) {
+            setDiscoveryError(
+              directErr instanceof Error
+                ? `Global sources unavailable: ${directErr.message}`
+                : 'Unable to reach global wallpaper sources.',
+            );
+          }
+        } else {
+          setDiscoveryError(
+            err instanceof Error ? err.message : 'Unable to load global discovery feed.',
+          );
+        }
       } finally {
         setDiscoveryLoading(false);
       }
@@ -660,6 +697,7 @@ export function PixoraProvider({children}: {children: React.ReactNode}) {
         showToast,
         dismissToast,
         discoveryLoading,
+        discoveryError,
         discoveredCount,
         refreshDiscoveredFeed,
         mergeDiscoveredRecords,

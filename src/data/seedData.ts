@@ -8,6 +8,12 @@ import {
   type WallpaperItem,
 } from '../types/pixora';
 import {getProceduralArtworkUrl} from '../utils/artworkGenerator';
+import wpAbstractSilk from '../assets/images/wp_abstract_silk_1797690217451.jpg';
+import wpAlpineTwilight from '../assets/images/wp_alpine_twilight_1797690209932.jpg';
+import wpAmoledObsidian from '../assets/images/wp_amoled_obsidian_1797690215422.jpg';
+import wpMinimalArch from '../assets/images/wp_minimal_arch_1797690214957.jpg';
+import wpSpaceNebula from '../assets/images/wp_space_nebula_1797690209757.jpg';
+import wpSportsCarNight from '../assets/images/wp_sports_car_night_1797690211053.jpg';
 
 export const SEED_CATEGORIES: CategoryItem[] = PIXORA_CATEGORIES.map((name, idx) => ({
   id: `cat-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
@@ -102,8 +108,8 @@ export const SEED_WALLPAPERS: WallpaperItem[] = [
     creatorName: 'Elena Vance',
     creatorHandle: 'elenavance',
     creatorAvatar: '',
-    thumbnailUrl: '/src/assets/images/wp_amoled_obsidian_1797690215422.jpg',
-    originalUrl: '/src/assets/images/wp_amoled_obsidian_1797690215422.jpg',
+    thumbnailUrl: wpAmoledObsidian,
+    originalUrl: wpAmoledObsidian,
     width: 1440,
     height: 2560,
     fileSizeBytes: 3420000,
@@ -129,8 +135,8 @@ export const SEED_WALLPAPERS: WallpaperItem[] = [
     creatorName: 'Sora Takahashi',
     creatorHandle: 'soratakahashi',
     creatorAvatar: '',
-    thumbnailUrl: '/src/assets/images/wp_space_nebula_1797690209757.jpg',
-    originalUrl: '/src/assets/images/wp_space_nebula_1797690209757.jpg',
+    thumbnailUrl: wpSpaceNebula,
+    originalUrl: wpSpaceNebula,
     width: 2160,
     height: 2880,
     fileSizeBytes: 4860000,
@@ -156,8 +162,8 @@ export const SEED_WALLPAPERS: WallpaperItem[] = [
     creatorName: 'Marcus Chen',
     creatorHandle: 'marcuschen',
     creatorAvatar: '',
-    thumbnailUrl: '/src/assets/images/wp_sports_car_night_1797690211053.jpg',
-    originalUrl: '/src/assets/images/wp_sports_car_night_1797690211053.jpg',
+    thumbnailUrl: wpSportsCarNight,
+    originalUrl: wpSportsCarNight,
     width: 3840,
     height: 2160,
     fileSizeBytes: 5120000,
@@ -183,8 +189,8 @@ export const SEED_WALLPAPERS: WallpaperItem[] = [
     creatorName: 'Sora Takahashi',
     creatorHandle: 'soratakahashi',
     creatorAvatar: '',
-    thumbnailUrl: '/src/assets/images/wp_alpine_twilight_1797690209932.jpg',
-    originalUrl: '/src/assets/images/wp_alpine_twilight_1797690209932.jpg',
+    thumbnailUrl: wpAlpineTwilight,
+    originalUrl: wpAlpineTwilight,
     width: 1440,
     height: 2560,
     fileSizeBytes: 3980000,
@@ -210,8 +216,8 @@ export const SEED_WALLPAPERS: WallpaperItem[] = [
     creatorName: 'Elena Vance',
     creatorHandle: 'elenavance',
     creatorAvatar: '',
-    thumbnailUrl: '/src/assets/images/wp_minimal_arch_1797690214957.jpg',
-    originalUrl: '/src/assets/images/wp_minimal_arch_1797690214957.jpg',
+    thumbnailUrl: wpMinimalArch,
+    originalUrl: wpMinimalArch,
     width: 2160,
     height: 2880,
     fileSizeBytes: 4290000,
@@ -237,8 +243,8 @@ export const SEED_WALLPAPERS: WallpaperItem[] = [
     creatorName: 'Noah Brennan',
     creatorHandle: 'noahbrennan',
     creatorAvatar: '',
-    thumbnailUrl: '/src/assets/images/wp_abstract_silk_1797690217451.jpg',
-    originalUrl: '/src/assets/images/wp_abstract_silk_1797690217451.jpg',
+    thumbnailUrl: wpAbstractSilk,
+    originalUrl: wpAbstractSilk,
     width: 2880,
     height: 2160,
     fileSizeBytes: 3750000,

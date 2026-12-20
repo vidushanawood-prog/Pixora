@@ -84,10 +84,22 @@ class DiscoveryStore {
       if (Array.isArray(parsed.records)) {
         for (const rec of parsed.records.slice(-MAX_RECORDS)) {
           if (!rec?.id || !rec?.sourceProvider || !rec?.sourceExternalId) continue;
-          this.records.set(rec.id, rec);
-          this.sourceKeys.add(computeSourceDedupKey(rec.sourceProvider, rec.sourceExternalId));
-          if (rec.contentHash) this.contentHashes.add(rec.contentHash);
-          this.fingerprints.add(computeMetadataFingerprint(rec.title, rec.creator, rec.width, rec.height));
+          if (
+            /^https:\/\/images-assets\.nasa\.gov\/image\/.*~large\./i.test(rec.previewUrl || '') ||
+            /^https:\/\/api\.openverse\.org\/v1\/images\/[^/]+\/thumb\//i.test(rec.previewUrl || '')
+          ) {
+            continue;
+          }
+          const sanitizedRec: DiscoveredImageRecord =
+            rec.sourceProvider === 'nasa' &&
+            rec.downloadUrl &&
+            /~large\./i.test(rec.downloadUrl)
+              ? {...rec, downloadUrl: rec.previewUrl}
+              : rec;
+          this.records.set(sanitizedRec.id, sanitizedRec);
+          this.sourceKeys.add(computeSourceDedupKey(sanitizedRec.sourceProvider, sanitizedRec.sourceExternalId));
+          if (sanitizedRec.contentHash) this.contentHashes.add(sanitizedRec.contentHash);
+          this.fingerprints.add(computeMetadataFingerprint(sanitizedRec.title, sanitizedRec.creator, sanitizedRec.width, sanitizedRec.height));
         }
       }
       if (Array.isArray(parsed.jobs)) {
@@ -108,6 +120,7 @@ class DiscoveryStore {
   }
 
   private schedulePersist(): void {
+    if (process.env.VERCEL === '1') return;
     if (this.persistTimer) clearTimeout(this.persistTimer);
     this.persistTimer = setTimeout(() => {
       try {

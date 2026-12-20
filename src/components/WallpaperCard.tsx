@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {Bookmark, Heart, RotateCw} from 'lucide-react';
 import {usePixora} from '../context/PixoraContext';
 import type {WallpaperItem} from '../types/pixora';
@@ -19,7 +19,21 @@ export const WallpaperCard: React.FC<WallpaperCardProps> = ({
     usePixora();
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [triedFallback, setTriedFallback] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+
+  useEffect(() => {
+    setLoaded(false);
+    setFailed(false);
+    setTriedFallback(false);
+  }, [wallpaper.id]);
+
+  const canTryOriginalFallback =
+    !triedFallback &&
+    Boolean(wallpaper.originalUrl) &&
+    wallpaper.originalUrl !== wallpaper.thumbnailUrl &&
+    wallpaper.width <= 2500;
+  const activeSrc = triedFallback ? wallpaper.originalUrl : wallpaper.thumbnailUrl;
   const providerLabel =
     wallpaper.sourceProvider && wallpaper.sourceProvider !== 'pixora'
       ? wallpaper.sourceProvider === 'nasa'
@@ -68,6 +82,7 @@ export const WallpaperCard: React.FC<WallpaperCardProps> = ({
                 e.stopPropagation();
                 setFailed(false);
                 setLoaded(false);
+                setTriedFallback(false);
                 setRetryKey((k) => k + 1);
               }}
               className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 px-3 py-1.5 text-xs font-medium text-white transition-colors"
@@ -84,13 +99,20 @@ export const WallpaperCard: React.FC<WallpaperCardProps> = ({
             className="block w-full h-full focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#7C5CFF]"
           >
             <img
-              key={retryKey}
-              src={wallpaper.thumbnailUrl}
+              key={`${retryKey}-${triedFallback ? 'orig' : 'thumb'}`}
+              src={activeSrc}
               alt={wallpaper.title}
               loading="lazy"
               referrerPolicy="no-referrer"
               onLoad={() => setLoaded(true)}
-              onError={() => setFailed(true)}
+              onError={() => {
+                if (canTryOriginalFallback) {
+                  setTriedFallback(true);
+                  setLoaded(false);
+                } else {
+                  setFailed(true);
+                }
+              }}
               className={`w-full h-full object-cover transition-all duration-300 ease-out group-hover:scale-[1.03] ${
                 loaded ? 'opacity-100' : 'opacity-0'
               }`}

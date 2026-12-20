@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Bookmark, Heart, RotateCw} from 'lucide-react';
 import {usePixora} from '../context/PixoraContext';
 import type {WallpaperItem} from '../types/pixora';
@@ -21,12 +21,21 @@ export const WallpaperCard: React.FC<WallpaperCardProps> = ({
   const [failed, setFailed] = useState(false);
   const [triedFallback, setTriedFallback] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const prevIdRef = useRef(wallpaper.id);
 
   useEffect(() => {
-    setLoaded(false);
-    setFailed(false);
-    setTriedFallback(false);
-  }, [wallpaper.id]);
+    if (prevIdRef.current !== wallpaper.id) {
+      prevIdRef.current = wallpaper.id;
+      setLoaded(false);
+      setFailed(false);
+      setTriedFallback(false);
+    }
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoaded(true);
+    }
+  }, [wallpaper.id, triedFallback, retryKey]);
 
   const canTryOriginalFallback =
     !triedFallback &&
@@ -99,6 +108,7 @@ export const WallpaperCard: React.FC<WallpaperCardProps> = ({
             className="block w-full h-full focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#7C5CFF]"
           >
             <img
+              ref={imgRef}
               key={`${retryKey}-${triedFallback ? 'orig' : 'thumb'}`}
               src={activeSrc}
               alt={wallpaper.title}

@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   Bookmark,
   Check,
@@ -69,16 +69,25 @@ export const WallpaperDetailModal: React.FC = () => {
   const [previewFailed, setPreviewFailed] = useState(false);
   const [previewTriedFallback, setPreviewTriedFallback] = useState(false);
   const [previewRetryKey, setPreviewRetryKey] = useState(0);
+  const previewImgRef = useRef<HTMLImageElement | null>(null);
+  const prevWallpaperIdRef = useRef<string | undefined>(selectedWallpaper?.id);
 
   useEffect(() => {
-    setZoomed(false);
-    setShowCollectionPicker(false);
-    setShowAndroidSheet(false);
-    setShowReportModal(false);
-    setPreviewLoaded(false);
-    setPreviewFailed(false);
-    setPreviewTriedFallback(false);
-  }, [selectedWallpaper?.id]);
+    if (prevWallpaperIdRef.current !== selectedWallpaper?.id) {
+      prevWallpaperIdRef.current = selectedWallpaper?.id;
+      setZoomed(false);
+      setShowCollectionPicker(false);
+      setShowAndroidSheet(false);
+      setShowReportModal(false);
+      setPreviewLoaded(false);
+      setPreviewFailed(false);
+      setPreviewTriedFallback(false);
+    }
+    const img = previewImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setPreviewLoaded(true);
+    }
+  }, [selectedWallpaper?.id, previewTriedFallback, previewRetryKey]);
 
   useEffect(() => {
     if (!selectedWallpaper) return;
@@ -313,6 +322,7 @@ export const WallpaperDetailModal: React.FC = () => {
               </div>
             ) : (
               <img
+                ref={previewImgRef}
                 key={`${liveWallpaper.id}-${previewRetryKey}-${previewTriedFallback ? 'thumb' : 'orig'}`}
                 src={
                   previewTriedFallback && liveWallpaper.thumbnailUrl
